@@ -29,7 +29,7 @@ services:
       - SIGNAL_BACKEND_URL=http://signal-backend:8080
       - SIGNAL_DB_PATH=/data/signal.db
       - SIGNAL_ATTACHMENTS_DIR=/data/attachments
-      - MCP_API_KEY=${MCP_API_KEY}
+      - MCP_API_KEY=${MCP_API_KEY:?MCP_API_KEY is not set}
       - OIDC_CLIENT_ID=signal-mcp
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
       # Introspection points DIRECTLY at Authelia (no per-host OIDC routing
