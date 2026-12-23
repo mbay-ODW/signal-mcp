@@ -270,16 +270,6 @@ def _run_sse() -> None:
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         logging.getLogger(name).setLevel(_level_int)
 
-    # Start the durable receive loop (fills the SQLite history) unless disabled.
-    if os.getenv("SIGNAL_DISABLE_RECEIVER", "").lower() not in ("1", "true", "yes"):
-        number = os.getenv("SIGNAL_NUMBER", "")
-        if number:
-            import receiver
-            receiver.start_receiver_thread(number)
-            log.info("receiver thread started for %s", number)
-        else:
-            log.warning("SIGNAL_NUMBER not set — receive loop NOT started")
-
     mcp_api_key = os.getenv("MCP_API_KEY", "")
     oidc_introspection_url = os.getenv("OIDC_INTROSPECTION_URL", "")
     oidc_client_id = os.getenv("OIDC_CLIENT_ID", "")
@@ -290,11 +280,25 @@ def _run_sse() -> None:
     auth_configured = bool(mcp_api_key) or all(
         (oidc_introspection_url, oidc_client_id, oidc_client_secret)
     )
+    # Fail closed: without any credentials configured the server must not start.
+    # ALLOW_NO_AUTH=true is only for local development.
     if not auth_configured:
-        log.warning(
-            "[auth] NEITHER MCP_API_KEY NOR a complete OIDC triple configured — "
-            "ALL requests pass unauthenticated."
-        )
+        if os.getenv("ALLOW_NO_AUTH", "").lower() not in ("1", "true", "yes"):
+            raise SystemExit(
+                "[auth] Neither MCP_API_KEY nor a complete OIDC triple configured - "
+                "refusing to start (set ALLOW_NO_AUTH=true for local dev only)."
+            )
+        log.warning("[auth] ALLOW_NO_AUTH set - ALL requests pass unauthenticated.")
+
+    # Start the durable receive loop (fills the SQLite history) unless disabled.
+    if os.getenv("SIGNAL_DISABLE_RECEIVER", "").lower() not in ("1", "true", "yes"):
+        number = os.getenv("SIGNAL_NUMBER", "")
+        if number:
+            import receiver
+            receiver.start_receiver_thread(number)
+            log.info("receiver thread started for %s", number)
+        else:
+            log.warning("SIGNAL_NUMBER not set — receive loop NOT started")
 
     def _auth_preview(auth: str) -> str:
         return "(none)" if not auth else auth[:20] + ("…" if len(auth) > 20 else "")
@@ -302,9 +306,7 @@ def _run_sse() -> None:
     async def _is_authorized(request: Request) -> tuple[bool, Optional[str]]:
         tag = f"{request.method} {request.url.path}"
         auth = request.headers.get("Authorization", "")
-        if not mcp_api_key and not (
-            oidc_introspection_url and oidc_client_id and oidc_client_secret
-        ):
+        if not auth_configured:
             return True, None
         if not auth:
             log.warning("[auth] %s — DENY: no Authorization header", tag)
