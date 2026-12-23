@@ -36,6 +36,9 @@ services:
       # needed). The app serves /.well-known itself. Same model as whatsapp-mcp.
       - OAUTH_ISSUER=https://authelia.${DOMAIN}
       - OIDC_INTROSPECTION_URL=https://authelia.${DOMAIN}/api/oidc/introspection
+      # Optional: weitere Clients, deren Tokens angenommen werden (kommagetrennt).
+      # Leer = nur Tokens des eigenen OIDC_CLIENT_ID.
+      #- OIDC_ALLOWED_CLIENT_IDS=${OIDC_ALLOWED_CLIENT_IDS:-}
       - MCP_SERVER_URL=https://signal-mcp.${DOMAIN}
     volumes:
       - /mnt/apps/signal-mcp/data:/data

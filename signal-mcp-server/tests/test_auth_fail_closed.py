@@ -94,7 +94,8 @@ def introspection():
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-            out = json.dumps({"active": body == "token=good"}).encode()
+            good = "token=good" in body.split("&")
+            out = json.dumps({"active": good, "client_id": "c"}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(out)))
