@@ -107,6 +107,10 @@ The server enforces a bearer token on `/mcp`, `/sse`, `/messages`:
 - a static `MCP_API_KEY` (for Claude Desktop / direct clients), or
 - an Authelia OIDC access token, validated by introspection (for claude.ai).
 
+Ein OIDC-Token gilt nur, wenn die Introspection es als aktiv meldet **und** es für den eigenen Client
+(`OIDC_CLIENT_ID`) ausgestellt wurde. Tokens anderer Clients desselben Ausstellers werden mit 401 abgelehnt,
+ebenso Refresh-Tokens. Weitere Clients lassen sich über `OIDC_ALLOWED_CLIENT_IDS` (kommagetrennt) zulassen.
+
 `/.well-known/oauth-protected-resource` + `/.well-known/oauth-authorization-server`
 are public so Claude.ai can bootstrap the OAuth flow. A 401 for an
 expired/invalid token carries an RFC 6750 `WWW-Authenticate` hint so the client

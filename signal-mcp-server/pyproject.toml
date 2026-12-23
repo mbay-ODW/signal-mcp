@@ -13,5 +13,8 @@ dependencies = [
     "websocket-client>=1.8.0",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
 [tool.setuptools]
-py-modules = ["main", "signal_store", "signal_backend", "receiver", "db"]
+py-modules = ["main", "signal_store", "signal_backend", "receiver", "db", "oidc_guard"]

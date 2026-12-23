@@ -18,6 +18,11 @@ from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 import logging
 import signal_backend
 import signal_store
+from oidc_guard import (
+    allowed_client_ids,
+    check_introspection,
+    looks_like_non_access_token,
+)
 
 class KlartextServer(MCPServer):
     """mcp 2.x verbirgt den Text unerwarteter Exceptions vor dem Client ("Error executing tool X").
@@ -274,6 +279,12 @@ def _run_sse() -> None:
     oidc_introspection_url = os.getenv("OIDC_INTROSPECTION_URL", "")
     oidc_client_id = os.getenv("OIDC_CLIENT_ID", "")
     oidc_client_secret = os.getenv("OIDC_CLIENT_SECRET", "")
+    # Tokens are only accepted when they were issued to one of these clients.
+    # Default: this server's own client. Without this check every active token
+    # of the issuer, whichever client it belongs to, would be let in.
+    oidc_allowed_clients = allowed_client_ids(
+        oidc_client_id, os.getenv("OIDC_ALLOWED_CLIENT_IDS", "")
+    )
     oauth_issuer = os.getenv("OAUTH_ISSUER", "")
     mcp_server_url = os.getenv("MCP_SERVER_URL", "")
 
@@ -319,19 +330,24 @@ def _run_sse() -> None:
         if not (oidc_introspection_url and oidc_client_id and oidc_client_secret):
             return False, "invalid_token"
         jwt_token = auth[7:]
+        if looks_like_non_access_token(jwt_token):
+            log.warning("[auth] %s — DENY: not an access token", tag)
+            return False, "invalid_token"
         try:
             async with _httpx.AsyncClient(timeout=5.0) as http:
                 resp = await http.post(
                     oidc_introspection_url,
-                    data={"token": jwt_token},
+                    data={"token": jwt_token, "token_type_hint": "access_token"},
                     auth=(oidc_client_id, oidc_client_secret),
                 )
                 if resp.status_code != 200:
                     log.warning("[auth] %s — DENY: introspection HTTP %s", tag, resp.status_code)
                     return False, "invalid_token"
-                if bool(resp.json().get("active")):
+                ok, why = check_introspection(resp.json(), oidc_allowed_clients)
+                if ok:
                     log.info("[auth] %s — OK: OIDC token active", tag)
                     return True, None
+                log.warning("[auth] %s — DENY: %s", tag, why)
                 return False, "invalid_token"
         except Exception as e:
             log.error("[auth] %s — introspection error: %s", tag, e)
