@@ -101,6 +101,14 @@ image + `bbernhard/signal-cli-rest-api`. Auth uses the Authelia OIDC client
 `signal-mcp` (introspection via `client_secret_basic`) — the same pattern as the
 hero-mcp / wb-mcp / whatsapp-mcp connectors. Host: `https://signal-mcp.bay-ram.de`.
 
+## Sending through a separate service (optional)
+
+Messages come from strangers and are read by a language model, so the reading connector should not be able to send.
+`SIGNAL_SEND_TOOLS=false` removes `send_message` and `send_reaction`. Sending then only works through
+`POST /internal/outbound`, which exists only with `SIGNAL_INTERNAL_TOKEN` (at least 32 characters). With
+`approved: []` it returns the resolved recipient and whether you have written to them before (`known`); it sends only
+when exactly that address is listed in `approved`. Requests that came through a reverse proxy are refused.
+
 ## Auth model
 
 The server enforces a bearer token on `/mcp`, `/sse`, `/messages`:

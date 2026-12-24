@@ -16,6 +16,7 @@ from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
 import logging
+import outbound
 import signal_backend
 import signal_store
 from oidc_guard import (
@@ -29,6 +30,8 @@ class KlartextServer(MCPServer):
     Die Tools hier melden ihre Fehler so ans Modell, daher bleibt der Text wie in mcp 1.x erhalten."""
 
     async def call_tool(self, name, arguments, context=None):  # type: ignore[no-untyped-def]
+        if name in outbound.SEND_TOOLS and not outbound.send_tools_enabled():
+            raise ToolError(f"{name} ist hier abgeschaltet – gesendet wird über den Connector Versand.")
         try:
             return await super().call_tool(name, arguments, context)
         except UnexpectedToolError as exc:
@@ -37,6 +40,11 @@ class KlartextServer(MCPServer):
 
 
 mcp = KlartextServer("signal")
+
+
+def _send_tool(fn):
+    """Register a tool that sends, unless a separate service does the sending."""
+    return mcp.tool()(fn) if outbound.send_tools_enabled() else fn
 
 
 # --------------------------------------------------------------------------
@@ -146,7 +154,7 @@ def download_media(attachment_id: str) -> Dict[str, Any]:
 # --------------------------------------------------------------------------
 # Send / interact tools
 # --------------------------------------------------------------------------
-@mcp.tool()
+@_send_tool
 def send_message(recipient: str, message: str) -> Dict[str, Any]:
     """Send a Signal text message.
 
@@ -161,7 +169,7 @@ def send_message(recipient: str, message: str) -> Dict[str, Any]:
     return {"success": ok, "message": status}
 
 
-@mcp.tool()
+@_send_tool
 def send_reaction(
     recipient: str,
     target_author: str,
@@ -254,6 +262,7 @@ def _run_sse() -> None:
 
     import httpx as _httpx
     import uvicorn
+    from anyio import to_thread
     from mcp.server.sse import SseServerTransport
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from starlette.applications import Starlette
@@ -442,6 +451,26 @@ def _run_sse() -> None:
             "scopes_supported": ["openid", "profile", "email"],
         })
 
+    # Send access for a separate sending service (own token, never through a proxy).
+    internal_token = outbound.internal_token()
+
+    async def handle_internal_outbound(request: Request):
+        if not outbound.request_allowed(request.headers, internal_token):
+            log.warning("[/internal] denied")
+            return JSONResponse({"error": "unauthorized"}, 401)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return JSONResponse({"error": "expected a JSON object"}, 400)
+        try:
+            return JSONResponse(await to_thread.run_sync(outbound.outbound, body))
+        except outbound.OutboundError as e:
+            return JSONResponse({"error": str(e)}, 422)
+        except outbound.OutboundUnclear as e:
+            return JSONResponse({"error": str(e), "unclear": True}, 502)
+
     app = Starlette(
         routes=[
             Route("/.well-known/oauth-protected-resource",
@@ -452,6 +481,11 @@ def _run_sse() -> None:
             Route("/mcp", endpoint=handle_streamable_http, methods=["POST"]),
             Route("/sse", endpoint=handle_sse, methods=["GET"]),
             Mount("/messages/", app=handle_messages),
+            *(
+                [Route("/internal/outbound", endpoint=handle_internal_outbound, methods=["POST"])]
+                if internal_token
+                else []
+            ),
         ],
         middleware=[Middleware(RequestLogMiddleware)],
         lifespan=lifespan,
